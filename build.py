@@ -1,123 +1,97 @@
-"""Generates the animated SVGs in assets/. Standard library only: python build.py"""
-import math, os, random, sys
+"""Generates assets/hero.svg. Standard library only: python build.py"""
+import math, os, sys
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-WOOL = {  # the 16 carpet colours
-    "white": "e9ecec", "orange": "f07613", "magenta": "bd44b3", "sky": "3aafd9",
-    "yellow": "f8c627", "lime": "70b919", "pink": "ed8dac", "gray": "3e4447",
-    "silver": "8e8e86", "cyan": "158991", "purple": "792aac", "blue": "35399d",
-    "brown": "724728", "green": "546d1b", "red": "a12722", "black": "141519",
-}
-N = ["######.", "#######"] + ["##...##"] * 6
-M = ["###########.", "############"] + ["##...##...##"] * 6
-R = ["#####", "#####"] + ["##..."] * 6
-O = [".#####.", "#######"] + ["##...##"] * 4 + ["#######", ".#####."]
-A = ["######.", "#######", ".....##", ".######", "#######", "##...##", "#######", ".######"]
-L = ["##"] * 11
-WORD = [M, R, N, O, R, M, A, L]
+W, EYE_H, H = 840, 330, 480
+STEP, PITCH = 8, 7.5            # sampling along a line, distance between lines
+CX, CY = W / 2, EYE_H / 2 + 8
+BG, INK = "#08080a", "#f4f4f5"
 
-def freeze(t):
-    """For previews only: stop every animation at second t."""
-    return "" if t is None else f"*{{animation-play-state:paused!important;--t:{-t}s}}"
+def smooth(a, b, v):
+    k = max(0, min(1, (v - a) / (b - a)))
+    return k * k * (3 - 2 * k)
 
-def header(ink, t=None):
-    rnd = random.Random(7)
-    W, H, p = 840, 250, 10
-    cols = sum(len(g[0]) for g in WORD) + 2 * (len(WORD) - 1)
-    x0, base = (W - cols * p) / 2, 180
-    loud = ["f07613", "3aafd9", "f8c627", "70b919", "ed8dac", "bd44b3"]
-    cells, cx = [], 0
-    for g in WORD:
-        for r, row in enumerate(g):
-            for c, ch in enumerate(row):
-                if ch == "#":
-                    x = x0 + (cx + c) * p
-                    y = base - (len(g) - r) * p
-                    tx = round(rnd.uniform(0, W - p) - x)
-                    ty = round(rnd.uniform(0, H - p) - y)
-                    d = (cx + c) * 0.016 + r * 0.02
-                    cells.append(f'<rect x="{x:g}" y="{y:g}" width="9" height="9" rx="1.5" '
-                                 f'style="--x:{tx}px;--y:{ty}px;--c:#{rnd.choice(loud)};--d:{d:.2f}s"/>')
-        cx += len(g[0]) + 2
-    css = f"""
-rect{{fill:{ink};transform-box:fill-box;transform-origin:center;animation:n 16s calc(var(--d) + var(--t,0s)) infinite both}}
-@keyframes n{{
-0%{{transform:translate(var(--x),var(--y)) scale(.55);fill:var(--c);animation-timing-function:cubic-bezier(.16,1,.3,1)}}
-13%{{transform:none;fill:var(--c)}}
-17%,50%{{transform:none;fill:{ink}}}
-52%{{transform:translateY(-9px);fill:var(--c)}}
-55%,90%{{transform:none;fill:{ink};animation-timing-function:cubic-bezier(.7,0,.84,0)}}
-100%{{transform:translate(var(--x),var(--y)) scale(.55);fill:var(--c)}}
-}}
-@media (prefers-reduced-motion:reduce){{rect{{animation:none}}}}
-{freeze(t)}"""
+def light(x, y, lid, gaze, ring, ph):
+    """Brightness 0..1 at a point. lid 0 closed..1 open, ring 0..1 blends the hypno rings in."""
+    dx, dy = x - CX, y - CY
+    e = max(0, 1 - (dx / 300) ** 2)
+    edge = 122 * lid * e - abs(dy)                       # >0 inside the eye
+    out = .10 + .09 * math.sin(dx * .021 + dy * .035 + ph) * math.sin(dy * .028 - ph)
+    out = max(0, out * (1.15 - math.hypot(dx / 430, dy / 190)))   # fade to black at the borders
+    gx, gy = dx - gaze * 105, dy
+    d = math.hypot(gx, gy)
+    white = .86
+    iris = .05
+    moon = smooth(-3, 3, 50 - d) * smooth(-3, 3, math.hypot(gx + 24, gy + 8) - 42)
+    inside = iris + moon * .93
+    inside += (white - inside) * smooth(76, 82, d)
+    if ring: inside += ((.5 + .46 * math.sin(d * .105 - ph * 4)) - inside) * ring
+    return out + (inside - out) * smooth(-4, 4, edge) * (1 if lid > .02 else 0)
+
+# time, lid, gaze, rings
+KEYS = [(0, 1, 0, 0), (1.6, 1, 0, 0), (1.72, 1, -.33, 0), (1.84, 1, -.7, 0), (1.96, 1, -1, 0), (3.1, 1, -1, 0),
+        (3.22, 1, -.5, 0), (3.34, 1, 0, 0), (3.46, 1, .5, 0), (3.58, 1, 1, 0), (4.7, 1, 1, 0),
+        (4.82, .5, 1, 0), (4.92, 0, .5, 0), (5.06, .5, 0, 0), (5.24, 1, 0, 0), (6.6, 1, 0, 0),
+        (7.1, 1, 0, 1), (7.5, 1, 0, 1), (7.9, 1, 0, 1), (8.3, 1, 0, 1), (8.7, 1, 0, 1), (9.2, 1, 0, 0),
+        (10.2, 1, 0, 0), (10.34, .5, 0, 0), (10.5, 0, 0, 0), (11.3, 0, 0, 0), (11.6, .5, 0, 0), (12, 1, 0, 0)]
+END = KEYS[-1][0]
+
+def line(y, key):
+    """Top half of one line, in units of STEP and a tenth of a pixel."""
+    t, lid, gaze, ring = key
+    ph = 2 * math.pi * t / END
+    hs = [max(1, round(light(x, y, lid, gaze, ring, ph) * PITCH / 2 * 10 * .94)) for x in range(0, W + 1, STEP)]
+    d = f"M0 2V-{hs[0]}l"
+    d += "".join(f"{'' if i == 0 else ' '}1{'' if b - a > 0 else ' ' if b == a else ' '}{a - b}" for i, (a, b) in enumerate(zip(hs, hs[1:])))
+    return (d + "V2z").replace("1-", "1 -").replace(" -", "-")
+
+def word(y):
+    """mrnormal as plain geometric strokes, one path per letter."""
+    def arch(x, r): return f"M{x} {62}V{2+r}a{r} {r} 0 0 1 {2*r} 0V62"
+    shapes = {
+        "m": (88, "M0 62V-5" + arch(0, 22) + arch(44, 22)),
+        "r": (25, "M0 62V-5M0 27a25 25 0 0 1 25-25"),
+        "n": (48, "M0 62V-5" + arch(0, 24)),
+        "o": (54, "M0 28.5a27 26.5 0 0 1 54 0a27 26.5 0 0 1-54 0z"),
+        "a": (54, "M0 28.5a27 26.5 0 0 1 54 0a27 26.5 0 0 1-54 0zM54-5V62"),
+        "l": (0, "M0 62V-32"),
+    }
+    gap = {"r": 20}
+    w = "mrnormal"
+    total = sum(shapes[c][0] + gap.get(c, 30) for c in w) - 30
+    x, out = (W - total) / 2, ""
+    for i, c in enumerate(w):
+        out += f'<g transform="translate({x:g} {y})"><path class="l" style="animation-delay:{.15 + i * .06:.2f}s" d="{shapes[c][1]}"/></g>'
+        x += shapes[c][0] + gap.get(c, 30)
+    return out
+
+def hero(at=None):
+    times = ";".join(f"{k[0] / END:.4f}".rstrip("0").rstrip(".") for k in KEYS)
+    live, still, n = "", "", int(EYE_H / PITCH)
+    for i in range(n):
+        y = (i + .5) * PITCH
+        frames = [line(y, k) for k in KEYS]
+        pre = frames[0]
+        anim = f'<animate attributeName="d" dur="{END}s" begin="{-(at or 0)}s" repeatCount="indefinite" keyTimes="{times}" values="{";".join(frames)}"/>'
+        live += f'<g transform="translate(0 {y})"><path id="p{i}" transform="scale({STEP} .1)" d="{pre}">{anim}</path><use href="#p{i}" transform="scale(1-1)"/></g>'
+        still += f'<g transform="translate(0 {y})"><path id="s{i}" transform="scale({STEP} .1)" d="{pre}"/><use href="#s{i}" transform="scale(1-1)"/></g>'
+    css = """.l{fill:none;stroke:%s;stroke-width:14;animation:u 1s cubic-bezier(.16,1,.3,1) both}
+@keyframes u{from{transform:translateY(110px)}}
+.still{display:none}
+@media (prefers-reduced-motion:reduce){.live{display:none}.still{display:inline}.l{animation:none}}""" % INK
+    if at is not None: css += '.l{animation:none}'
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" aria-label="mrnormal">'
-            f'<title>mrnormal</title><style>{css}</style>{"".join(cells)}</svg>')
-
-# --- scene: the same sunset once smooth, once in carpet colours -----------------
-SKY = [(0, "35399d"), (.38, "a04a9c"), (.66, "ee7f5a"), (1, "f8c95f")]
-RIDGES = [(168, 26, .011, .6, "7b3f86"), (200, 22, .017, 2.1, "42306e"), (236, 16, .024, 4.0, "191a33")]
-SUN = (560, 142, 46, "fff0c2")
-
-def rgb(h): return tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
-def ridge(x, r): return r[0] + r[1] * (math.sin(x * r[2] + r[3]) + .45 * math.sin(x * r[2] * 2.7 + r[3] * 2))
-def scene(x, y, H):
-    for r in reversed(RIDGES):
-        if y > ridge(x, r): return rgb(r[4])
-    if math.hypot(x - SUN[0], y - SUN[1]) < SUN[2]: return rgb(SUN[3])
-    v = min(1, y / (H * .8))
-    for (a, ca), (b, cb) in zip(SKY, SKY[1:]):
-        if v <= b:
-            k = (v - a) / (b - a)
-            return tuple(p + (q - p) * k for p, q in zip(rgb(ca), rgb(cb)))
-
-def mapart(t=None):
-    W, H, p = 840, 280, 7
-    nx, ny = W // p, H // p
-    img = [[list(scene((i + .5) * p, (j + .5) * p, H)) for i in range(nx)] for j in range(ny)]
-    pal = [(h, rgb(h)) for h in WOOL.values()]
-    out = {}
-    for j in range(ny):  # serpentine Floyd-Steinberg
-        s = 1 if j % 2 == 0 else -1
-        for i in range(nx)[::s]:
-            o = img[j][i]
-            h, q = min(pal, key=lambda c: 3 * (o[0] - c[1][0]) ** 2 + 4 * (o[1] - c[1][1]) ** 2 + 2 * (o[2] - c[1][2]) ** 2)
-            out.setdefault(h, []).append((i, j))
-            for di, dj, w in ((s, 0, 7), (-s, 1, 3), (0, 1, 5), (s, 1, 1)):
-                if 0 <= i + di < nx and j + dj < ny:
-                    for k in range(3): img[j + dj][i + di][k] += (o[k] - q[k]) * w / 16 * .85
-    blocks = "".join(f'<path fill="#{h}" d="' + "".join(f"M{i*p} {j*p}h{p}v{p}h-{p}z" for i, j in c) + '"/>' for h, c in out.items())
-    grid = "".join(f"M{i*p} 0V{H}" for i in range(1, nx)) + "".join(f"M0 {j*p}H{W}" for j in range(1, ny))
-    stops = "".join(f'<stop offset="{o}" stop-color="#{c}"/>' for o, c in SKY)
-    hills = "".join(f'<path fill="#{r[4]}" d="M0 {H}' + "".join(f"L{x} {ridge(x, r):.1f}" for x in range(0, W + 1, 8)) + f'V{H}z"/>' for r in RIDGES)
-    css = f"""
-.a,.b{{animation:s 12s var(--t,0s) infinite cubic-bezier(.65,0,.35,1)}}.b{{animation-name:i}}
-@keyframes s{{0%,8%{{transform:translateX(790px)}}45%,58%{{transform:translateX(50px)}}95%,100%{{transform:translateX(790px)}}}}
-@keyframes i{{0%,8%{{transform:translateX(-790px)}}45%,58%{{transform:translateX(-50px)}}95%,100%{{transform:translateX(-790px)}}}}
-@media (prefers-reduced-motion:reduce){{.a,.b{{animation:none}}.a{{transform:translateX(420px)}}.b{{transform:translateX(-420px)}}}}
-{freeze(t)}"""
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" role="img" aria-label="A sunset turning into carpet blocks">'
-            f'<title>A sunset turning into carpet blocks</title><style>{css}</style>'
-            f'<defs><linearGradient id="g" x2="0" y2="1" gradientUnits="objectBoundingBox">{stops}</linearGradient>'
-            f'<clipPath id="r"><rect width="{W}" height="{H}" rx="12"/></clipPath>'
-            f'<clipPath id="w"><rect width="{W}" height="{H}"/></clipPath></defs>'
-            f'<g clip-path="url(#r)"><rect width="{W}" height="{H*.8:g}" fill="url(#g)"/>'
-            f'<circle cx="{SUN[0]}" cy="{SUN[1]}" r="{SUN[2]}" fill="#{SUN[3]}"/>{hills}'
-            # a moving window; its content moves the other way and so stays put
-            f'<g class="a"><g clip-path="url(#w)"><g class="b" shape-rendering="crispEdges">{blocks}'
-            f'<path d="{grid}" stroke="#000" stroke-opacity=".13"/></g></g>'
-            f'<rect x="-1.5" width="3" height="{H}" fill="#fff"/></g></g></svg>')
+            f'<title>mrnormal</title><style>{css}</style><defs><clipPath id="c"><rect width="{W}" height="{H}" rx="14"/></clipPath>'
+            f'<clipPath id="w"><rect y="{EYE_H}" width="{W}" height="108"/></clipPath></defs>'
+            f'<g clip-path="url(#c)"><rect width="{W}" height="{H}" fill="{BG}"/><g fill="{INK}"><g class="live">{live}</g><g class="still">{still}</g></g>'
+            f'<g clip-path="url(#w)">{word(EYE_H + 43)}</g></g>'
+            f'<rect x=".5" y=".5" width="{W-1}" height="{H-1}" rx="13.5" fill="none" stroke="#fff" stroke-opacity=".1"/></svg>')
 
 def save(name, s):
     with open(name, "w", encoding="utf-8", newline="\n") as f: f.write(s)
     print(name, len(s) // 1024, "KB")
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:  # preview frames: build.py OUTDIR
-        for t in (0.3, 1.0, 3.5, 8.9): save(f"{sys.argv[1]}/h{t}.svg", header("#f0f6fc", t))
-        for t in (0.5, 3.2, 6): save(f"{sys.argv[1]}/m{t}.svg", mapart(t))
+    if len(sys.argv) > 1:      # preview: build.py OUTDIR
+        for i, t in enumerate((.5, 1.78, 2.4, 4, 4.85, 7.7, 8.3, 10.8)): save(f"{sys.argv[1]}/e{i}.svg", hero(t))
     else:
-        a = os.path.join(HERE, "assets")
-        save(a + "/mrnormal-dark.svg", header("#f0f6fc"))
-        save(a + "/mrnormal-light.svg", header("#1f2328"))
-        save(a + "/mapart.svg", mapart())
+        save(os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "hero.svg"), hero())
